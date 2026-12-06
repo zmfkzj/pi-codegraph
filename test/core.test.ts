@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import {
-  cleanOutput, completeArguments, decide, EXPLORE_TOOL, fileConfiguredServer, findProjectIndex, parseMode,
+  cleanOutput, completeArguments, decide, EXPLORE_TOOL, fileConfiguredServer, findProjectIndex, parseExposure, parseMode,
   resolveCodegraphBinary, SERVER_NAME, serverConfig,
 } from "../src/core.ts";
 
@@ -76,6 +76,11 @@ test("mode, decision and server config", () => {
   assert.deepEqual(parseMode(" ALWAYS "), { mode: "always" });
   assert.equal(parseMode("sometimes").mode, "auto");
   assert.match(parseMode("sometimes").warning!, /PI_CODEGRAPH_MCP=sometimes/);
+  assert.deepEqual(parseExposure(undefined), { exposure: "deferred" });
+  assert.deepEqual(parseExposure(" Direct "), { exposure: "direct" });
+  assert.deepEqual(parseExposure("codemode"), { exposure: "codemode" });
+  assert.equal(parseExposure("hidden").exposure, "deferred");
+  assert.match(parseExposure("hidden").warning!, /PI_CODEGRAPH_EXPOSURE=hidden/);
   const binary = { ok: true as const, path: "/x/codegraph", source: "PATH" };
   const index = { root: "/p", dir: "/p/.codegraph" };
   assert.equal(decide({ mode: "auto", binary, index }).register, true);
@@ -83,7 +88,10 @@ test("mode, decision and server config", () => {
   assert.equal(decide({ mode: "always", binary, index: undefined }).register, true);
   assert.equal(decide({ mode: "off", binary, index }).register, false);
   assert.deepEqual(decide({ mode: "always", binary: { ok: false, message: "missing" }, index }), { register: false, reason: "missing" });
-  assert.deepEqual(serverConfig("/x/codegraph"), { command: "/x/codegraph", args: ["serve", "--mcp"], exposure: "direct", description: serverConfig("/x/codegraph").description });
+  assert.deepEqual(serverConfig("/x/codegraph"), { command: "/x/codegraph", args: ["serve", "--mcp"], exposure: "deferred", description: serverConfig("/x/codegraph").description });
+  assert.equal(serverConfig("/x/codegraph", "direct").exposure, "direct");
+  assert.ok(serverConfig("/x/codegraph").description.length <= 250, "Pi lists at most 250 characters of a server description");
+  assert.match(serverConfig("/x/codegraph").description, /tool_search/);
   assert.equal(SERVER_NAME, "codegraph");
   assert.equal(EXPLORE_TOOL, "mcp__codegraph__codegraph_explore");
 });

@@ -166,7 +166,8 @@ export function answerWorkerCapability(request: WorkerCapabilityRequest, options
   if (!config) {
     const binary = resolveCodegraphBinary({ ...options, env });
     if (!binary.ok) return request.provide({ error: `CodeGraph unavailable: ${binary.message}` });
-    config = { ...serverConfig(binary.path) };
+    // Workers have no tool_search or codemode: their server is always declared directly.
+    config = { ...serverConfig(binary.path, "direct") };
   }
   const server = config;
   request.provide({

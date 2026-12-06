@@ -9,7 +9,7 @@ import { dirname, join, resolve } from "node:path";
 import test, { type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import {
-  createAgentSession, createMcpExtension, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager, type AgentSession,
+  createAgentSession, createMcpExtension, createToolSearchExtension, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager, type AgentSession,
 } from "@earendil-works/pi-coding-agent";
 import { EXPLORE_TOOL, resolveCodegraphBinary, SERVER_NAME } from "../src/core.ts";
 
@@ -43,7 +43,7 @@ async function start(t: TestContext, setup: (paths: { agentDir: string; project:
   const settingsManager = SettingsManager.inMemory({ compaction: { enabled: false } });
   const loader = new DefaultResourceLoader({
     cwd: project, agentDir, settingsManager, additionalExtensionPaths: [extensionPath],
-    extensionFactories: [createMcpExtension({ logPath: join(root, "mcp.log") })],
+    extensionFactories: [createMcpExtension({ logPath: join(root, "mcp.log") }), createToolSearchExtension()],
     noExtensions: true, noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true,
   });
   await loader.reload();
@@ -83,8 +83,15 @@ test("isolated Pi session: /codegraph init indexes the project and the real code
   assert.match(h.notes.at(-1)!, /MCP: registered "codegraph"/);
   const info = await h.waitFor(h.tool, 60_000);
   assert.ok(info, `the explore tool connects; errors: ${h.errors.join("; ")}`);
-  assert.equal(info.exposure, "direct");
-  assert.ok(h.session.getActiveToolNames().includes(EXPLORE_TOOL), "declared to the model");
+  // Deferred (default): no schema in the request until tool_search loads it, as the model would.
+  assert.equal(info.exposure, "deferred");
+  assert.equal(h.session.getActiveToolNames().includes(EXPLORE_TOOL), false, "not declared up front");
+  assert.ok(h.session.getActiveToolNames().includes("tool_search"), "Pi activates tool_search for a deferred server");
+  assert.match(h.session.systemPrompt, /codegraph/, "the server is listed in the mcp_servers prompt section");
+  const search = h.session.getToolDefinition("tool_search")!;
+  const found = await search.execute("search-1", { query: "codegraph" }, undefined, undefined, h.session.extensionRunner.createContext() as never);
+  assert.match(found.content.map(block => block.type === "text" ? block.text : "").join("\n"), /codegraph_explore/);
+  assert.ok(h.session.getActiveToolNames().includes(EXPLORE_TOOL), "declared to the model after tool_search");
 
   const explore = async () => {
     const definition = h.session.getToolDefinition(EXPLORE_TOOL)!;
@@ -110,15 +117,15 @@ test("isolated Pi session: /codegraph init indexes the project and the real code
 });
 
 test("a user mcp.json codegraph entry keeps precedence over the extension's registration", { skip, timeout: 180_000 }, async (t) => {
-  // Index first, outside Pi, so the extension registers at session start; the user's entry picks another exposure.
+  // Index first, outside Pi, so the extension registers at session start; the user's entry picks another exposure than the default.
   const h = await start(t, ({ agentDir, project }) => {
     const { execFileSync } = process.getBuiltinModule("node:child_process");
     execFileSync((binary as { path: string }).path, ["init", "--yes", project], { stdio: "ignore" });
-    writeFileSync(join(agentDir, "mcp.json"), JSON.stringify({ mcpServers: { [SERVER_NAME]: { command: (binary as { path: string }).path, args: ["serve", "--mcp"], exposure: "deferred" } } }));
+    writeFileSync(join(agentDir, "mcp.json"), JSON.stringify({ mcpServers: { [SERVER_NAME]: { command: (binary as { path: string }).path, args: ["serve", "--mcp"], exposure: "direct" } } }));
   });
   const info = await h.waitFor(h.tool, 60_000);
   assert.ok(info, `the user's server connects; errors: ${h.errors.join("; ")}`);
-  assert.equal(info.exposure, "deferred", "the mcp.json entry wins over the extension's direct registration");
+  assert.equal(info.exposure, "direct", "the mcp.json entry wins over the extension's deferred registration");
   assert.equal(h.session.getAllTools().filter(tool => tool.name.startsWith(`mcp__${SERVER_NAME}__`)).length, 1, "one server, no duplicate tools");
   await h.command("status");
   assert.match(h.notes.at(-1)!, /entry "codegraph" takes precedence/);

@@ -45,7 +45,7 @@ function harness(t: TestContext, options: { env?: Record<string, string>; index?
       calls.push(`register ${name}`); servers.set(name, config);
     },
     unregisterMcpServer: (name: string) => { calls.push(`unregister ${name}`); servers.delete(name); },
-    getAllTools: () => servers.has(SERVER_NAME) ? [{ name: EXPLORE_TOOL, exposure: "direct" }] : [],
+    getAllTools: () => servers.has(SERVER_NAME) ? [{ name: EXPLORE_TOOL, exposure: (servers.get(SERVER_NAME) as { exposure: string }).exposure }] : [],
     exec: async (command: string, args: string[], opts?: { cwd?: string }) => {
       const call = { command, args, cwd: opts?.cwd };
       execs.push(call);
@@ -76,7 +76,7 @@ test("session_start registers upstream's MCP server for an indexed project, and 
   await h.emit("session_start");
   assert.deepEqual(h.calls, ["register codegraph"]);
   assert.deepEqual(h.servers.get(SERVER_NAME), {
-    command: h.binary, args: ["serve", "--mcp"], exposure: "direct",
+    command: h.binary, args: ["serve", "--mcp"], exposure: "deferred",
     description: (h.servers.get(SERVER_NAME) as { description: string }).description,
   });
   await h.emit("session_start");
@@ -87,6 +87,20 @@ test("session_start registers upstream's MCP server for an indexed project, and 
   rmSync(join(h.cwd, ".codegraph"), { recursive: true });
   await h.emit("session_start");
   assert.deepEqual(h.calls.at(-1), "unregister codegraph", "a removed index withdraws the server");
+});
+
+test("PI_CODEGRAPH_EXPOSURE picks the main session's exposure (direct restores the earlier default); workers stay direct", async (t) => {
+  const h = harness(t, { index: true, env: { PI_CODEGRAPH_EXPOSURE: "direct" } });
+  await h.emit("session_start");
+  assert.equal((h.servers.get(SERVER_NAME) as { exposure: string }).exposure, "direct");
+  await h.command("status");
+  assert.match(h.notes.at(-1)!.text, /MCP: registered "codegraph" \(direct, index at /);
+  const bad = harness(t, { index: true, env: { PI_CODEGRAPH_EXPOSURE: "everywhere" } });
+  await bad.emit("session_start");
+  assert.equal((bad.servers.get(SERVER_NAME) as { exposure: string }).exposure, "deferred");
+  assert.match(bad.notes.map(note => note.text).join("\n"), /Ignoring PI_CODEGRAPH_EXPOSURE=everywhere/);
+  const answer = bad.ask({ capability: "codegraph", cwd: bad.cwd }) as { extensionFactories: unknown[] };
+  assert.ok(answer.extensionFactories, "the worker capability is still answered");
 });
 
 test("no registration without an index (auto), without the CLI, or with PI_CODEGRAPH_MCP=off; always ignores the index", async (t) => {
@@ -152,7 +166,7 @@ test("/codegraph status reports the CLI, registration, tool, index and a user mc
   const text = h.notes.at(-1)!.text;
   assert.match(text, new RegExp(`CLI: ${h.binary.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} \\(PATH, v1\\.6\\.2\\)`));
   assert.match(text, /MCP: your .*agent\/mcp\.json entry "codegraph" takes precedence/);
-  assert.match(text, /MCP: registered "codegraph" \(direct, index at /);
+  assert.match(text, /MCP: registered "codegraph" \(deferred: tool_search loads the tools, index at /);
   assert.match(text, /Tool: mcp__codegraph__codegraph_explore available/);
   assert.match(text, /Index: .*my project\/\.codegraph/);
   assert.match(text, /ran status /);

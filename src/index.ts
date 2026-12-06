@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { getAgentDir, type ExtensionAPI, type ExtensionCommandContext, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import {
-  cleanOutput, completeArguments, decide, EXPLORE_TOOL, fileConfiguredServer, findProjectIndex, parseMode,
+  cleanOutput, completeArguments, decide, EXPLORE_TOOL, fileConfiguredServer, findProjectIndex, parseExposure, parseMode,
   resolveCodegraphBinary, SERVER_NAME, serverConfig, type BinaryResolution, type Decision, type Environment,
 } from "./core.ts";
 import { answerWorkerCapability, isWorkerCapabilityRequest, WORKER_CAPABILITY_CHANNEL } from "./worker.ts";
@@ -35,6 +35,7 @@ export function createCodegraphExtension(options: CodegraphExtensionOptions = {}
     const env = options.env ?? process.env;
     const agentDir = options.agentDir ?? getAgentDir();
     let registeredKey: string | undefined;
+    let registeredExposure: string | undefined;
     let lastDecision: Decision | undefined;
     let lastError: string | undefined;
     let binary: BinaryResolution | undefined;
@@ -56,11 +57,14 @@ export function createCodegraphExtension(options: CodegraphExtensionOptions = {}
     const apply = (ctx: ExtensionContext): Decision => {
       const { mode, warning } = parseMode(env.PI_CODEGRAPH_MCP);
       if (warning && ctx.hasUI) ctx.ui.notify(`codegraph: ${warning}`, "warning");
+      const { exposure, warning: exposureWarning } = parseExposure(env.PI_CODEGRAPH_EXPOSURE);
+      if (exposureWarning && ctx.hasUI) ctx.ui.notify(`codegraph: ${exposureWarning}`, "warning");
       binary = resolveCodegraphBinary({ ...options, env });
       const decision = decide({ mode, binary, index: findProjectIndex(ctx.cwd, env) });
       lastDecision = decision;
       if (decision.register && binary.ok) {
-        const config = serverConfig(binary.path);
+        const config = serverConfig(binary.path, exposure);
+        registeredExposure = exposure;
         const key = JSON.stringify(config);
         if (key !== registeredKey) {
           try {
@@ -113,7 +117,7 @@ export function createCodegraphExtension(options: CodegraphExtensionOptions = {}
       } else lines.push(`CLI: ${binary?.message}`);
       if (files.length) lines.push(`MCP: your ${files.join(", ")} entry "${SERVER_NAME}" takes precedence over this extension's registration.`);
       if (lastError) lines.push(`MCP: not registered: ${lastError}`);
-      else if (registeredKey) lines.push(`MCP: registered "${SERVER_NAME}" (direct, ${decision.reason})`);
+      else if (registeredKey) lines.push(`MCP: registered "${SERVER_NAME}" (${registeredExposure}${registeredExposure === "deferred" ? ": tool_search loads the tools" : ""}, ${decision.reason})`);
       else lines.push(`MCP: not registered (${decision.reason})`);
       lines.push(`Tool: ${EXPLORE_TOOL} ${connected() ? "available" : "not available"}`);
       const index = findProjectIndex(ctx.cwd, env);
@@ -133,7 +137,7 @@ export function createCodegraphExtension(options: CodegraphExtensionOptions = {}
         const notify = (text: string, level: "info" | "warning" | "error" = "info") => { if (ctx.hasUI) ctx.ui.notify(text, level); };
         if (rest.length || !SUBCOMMANDS.includes(sub)) return notify(USAGE, "warning");
         if (sub === "help") {
-          return notify(`${USAGE}\n status: CLI, MCP and index state\n init: index this directory (codegraph init --yes), then connect the MCP server\n sync: update the index (codegraph sync)\n doctor: check the CLI, your mcp.json entry and this project's index, with the fix for each problem\n install-deps: install a missing CLI with upstream's install.sh (user-level, no sudo; never upgrades, never indexes)\nEnv: PI_CODEGRAPH_MCP=auto|always|off, PI_CODEGRAPH_BIN, CODEGRAPH_MCP_TOOLS`);
+          return notify(`${USAGE}\n status: CLI, MCP and index state\n init: index this directory (codegraph init --yes), then connect the MCP server\n sync: update the index (codegraph sync)\n doctor: check the CLI, your mcp.json entry and this project's index, with the fix for each problem\n install-deps: install a missing CLI with upstream's install.sh (user-level, no sudo; never upgrades, never indexes)\nEnv: PI_CODEGRAPH_MCP=auto|always|off, PI_CODEGRAPH_EXPOSURE=deferred|direct|codemode, PI_CODEGRAPH_BIN, CODEGRAPH_MCP_TOOLS`);
         }
         if (sub === "status") return notify(await status(ctx));
         if (sub === "doctor" || sub === "install-deps") {

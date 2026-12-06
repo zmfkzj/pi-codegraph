@@ -8,7 +8,7 @@ This package does not bundle or reimplement CodeGraph. It wires the upstream CLI
 
 | Piece | Behavior |
 |---|---|
-| MCP server `codegraph` | `codegraph serve --mcp`, registered with `pi.registerMcpServer()` and `exposure: "direct"`, so the model sees **`mcp__codegraph__codegraph_explore`** (`query`, optional `maxFiles`, `projectPath`) from the first prompt. That is upstream's default (and only listed) MCP tool. |
+| MCP server `codegraph` | `codegraph serve --mcp`, registered with `pi.registerMcpServer()` and `exposure: "deferred"` (since 2026-12-07; `direct` before): the schema of **`mcp__codegraph__codegraph_explore`** (`query`, optional `maxFiles`, `projectPath`) is no longer sent with every request. Pi lists the server with its description in the system prompt's `mcp_servers` section and activates `tool_search`; one `tool_search` (e.g. query `codegraph`) declares the tool for the next call, and it stays declared on that branch. That is upstream's default (and only listed) MCP tool. `PI_CODEGRAPH_EXPOSURE=direct` restores the earlier behaviour. |
 | `/codegraph [status]` | CLI path and version, whether the server is registered (or why not), whether the tool is available, the project index, and `codegraph status` statistics. |
 | `/codegraph init` | Runs `codegraph init --yes <cwd>` (index the session directory), then connects the server right away, without `/reload`. |
 | `/codegraph sync` | Runs `codegraph sync <project root>` (incremental update, for when the file watcher is off). |
@@ -76,13 +76,14 @@ This package never upgrades the CLI, and installs it only when you ask: `/codegr
 | Variable | Effect |
 |---|---|
 | `PI_CODEGRAPH_MCP` | `auto` (default), `always` or `off`. |
+| `PI_CODEGRAPH_EXPOSURE` | Pi exposure of the main session's registration: `deferred` (default: found and loaded with `tool_search`), `direct` (schemas in every request, the default before 2026-12-07) or `codemode` (callable from codemode scripts). Workers always get `direct`. An unknown value warns and uses `deferred`. |
 | `PI_CODEGRAPH_BIN` | Path of the `codegraph` executable. |
-| `CODEGRAPH_MCP_TOOLS` | Upstream: re-enables more MCP tools, e.g. `explore,node,search,callers,callees,impact,files,status` (tiny projects: at most search, node, explore). The stdio server inherits Pi's environment, and the extra tools are declared directly too. |
+| `CODEGRAPH_MCP_TOOLS` | Upstream: re-enables more MCP tools, e.g. `explore,node,search,callers,callees,impact,files,status` (tiny projects: at most search, node, explore). The stdio server inherits Pi's environment, and the extra tools get the same exposure (deferred by default, so they cost no request size until `tool_search` loads them). |
 | `CODEGRAPH_DIR`, `CODEGRAPH_NO_DAEMON`, `CODEGRAPH_TELEMETRY=0`, … | Upstream settings, passed through the same way. |
 
 ### An existing `mcp.json` entry wins
 
-If `~/.pi/agent/mcp.json` (or a trusted project's `.pi/mcp.json`) already defines a server named `codegraph`, for example from a manual setup, Pi gives that entry precedence over this extension's registration: its command, exposure and `enabled: false` stay in force, and there is still only one `codegraph` server and one set of tools. `/codegraph status` names the file. Remove the entry only if you want this extension's defaults (auto registration, direct exposure); the extension never edits it.
+If `~/.pi/agent/mcp.json` (or a trusted project's `.pi/mcp.json`) already defines a server named `codegraph`, for example from a manual setup, Pi gives that entry precedence over this extension's registration: its command, exposure and `enabled: false` stay in force, and there is still only one `codegraph` server and one set of tools. `/codegraph status` names the file. Remove the entry only if you want this extension's defaults (auto registration, deferred exposure); the extension never edits it.
 
 If another extension already registered `codegraph`, Pi rejects the second registration; this extension leaves it alone and `/codegraph status` shows the reason.
 
@@ -135,6 +136,6 @@ npm run typecheck
 npm test   # unit tests (doctor/install-deps with fake binaries, a fake runner and a temporary HOME: nothing is downloaded), plus real Pi session + real codegraph CLI tests (skipped when the CLI is missing)
 ```
 
-`test/pi-mcp.test.ts` loads the extension with Pi's resource loader and built-in MCP extension in an isolated agent directory, runs `/codegraph init` on a copy of `test/fixtures/sample` in a path with spaces, and calls `codegraph_explore` through Pi; it also checks that a user `mcp.json` entry (other exposure, or `enabled: false`) keeps precedence.
+`test/pi-mcp.test.ts` loads the extension with Pi's resource loader and built-in MCP extension in an isolated agent directory, runs `/codegraph init` on a copy of `test/fixtures/sample` in a path with spaces, checks that the tool is not declared up front but `tool_search` is, loads it with `tool_search` and calls `codegraph_explore` through Pi; it also checks that a user `mcp.json` entry (`direct` exposure, unlike the deferred default, or `enabled: false`) keeps precedence.
 
 `test/worker-session.test.ts` answers orche's `codegraph` request from the real extension in a main session, builds a worker session from the answer the way orche's session factory does (only the capability's factories, a tool allowlist, `bindExtensions`), and calls the real `codegraph_explore` there; `test/worker.test.ts` covers the mcp.json merge, trust and hidden/disabled rules.

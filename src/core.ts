@@ -10,7 +10,7 @@ import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 export const SERVER_NAME = "codegraph";
 /** The one tool upstream lists by default (`CODEGRAPH_MCP_TOOLS` re-enables the others). */
 export const EXPLORE_TOOL = `mcp__${SERVER_NAME}__codegraph_explore`;
-export const SERVER_DESCRIPTION = "CodeGraph: local semantic code graph of the current project. Use codegraph_explore for symbols, call paths, callers/callees and change impact instead of crawling files with grep/read.";
+export const SERVER_DESCRIPTION = "CodeGraph: local semantic code graph of the current project. Use codegraph_explore (tool_search \"codegraph\" loads it when it is not declared) for symbols, call paths, callers/callees and change impact instead of crawling files with grep/read.";
 
 export type Mode = "auto" | "always" | "off";
 export const MODES: readonly Mode[] = ["auto", "always", "off"];
@@ -106,20 +106,37 @@ export function parseMode(value: string | undefined): { mode: Mode; warning?: st
   return { mode: "auto", warning: `Ignoring PI_CODEGRAPH_MCP=${value}; expected ${MODES.join(", ")}.` };
 }
 
+/** Pi MCP exposures the main session's registration may use (workers always get `direct`: they have no tool_search). */
+export type Exposure = "deferred" | "direct" | "codemode";
+export const EXPOSURES: readonly Exposure[] = ["deferred", "direct", "codemode"];
+/**
+ * `deferred` (default): the tool schema is not in every request; Pi lists the server in its `mcp_servers` prompt section and
+ * `tool_search` loads `codegraph_explore` for the next call, where it then stays declared on that branch. `direct` was the default
+ * before 2026-12-07: every request carried the schemas (one tool by default, up to eight with `CODEGRAPH_MCP_TOOLS`).
+ */
+export const DEFAULT_EXPOSURE: Exposure = "deferred";
+
+export function parseExposure(value: string | undefined): { exposure: Exposure; warning?: string } {
+  const text = value?.trim().toLowerCase();
+  if (!text) return { exposure: DEFAULT_EXPOSURE };
+  if ((EXPOSURES as readonly string[]).includes(text)) return { exposure: text as Exposure };
+  return { exposure: DEFAULT_EXPOSURE, warning: `Ignoring PI_CODEGRAPH_EXPOSURE=${value}; expected ${EXPOSURES.join(", ")}.` };
+}
+
 export interface ServerConfig {
   command: string;
   args: string[];
-  exposure: "direct";
+  exposure: Exposure;
   description: string;
 }
 
 /**
- * Upstream's own MCP setup (`codegraph serve --mcp`) with the tool declared directly, as upstream's `alwaysLoad`
- * recommends. The working directory and MCP roots are the session's, so the server answers for its project;
+ * Upstream's own MCP setup (`codegraph serve --mcp`) with `exposure` (default {@link DEFAULT_EXPOSURE}; worker sessions pass
+ * `direct`). The working directory and MCP roots are the session's, so the server answers for its project;
  * the inherited environment carries `CODEGRAPH_*` settings such as `CODEGRAPH_MCP_TOOLS`.
  */
-export function serverConfig(binary: string): ServerConfig {
-  return { command: binary, args: ["serve", "--mcp"], exposure: "direct", description: SERVER_DESCRIPTION };
+export function serverConfig(binary: string, exposure: Exposure = DEFAULT_EXPOSURE): ServerConfig {
+  return { command: binary, args: ["serve", "--mcp"], exposure, description: SERVER_DESCRIPTION };
 }
 
 export interface Decision { register: boolean; reason: string }
