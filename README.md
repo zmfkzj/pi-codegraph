@@ -38,7 +38,7 @@ Indexing stays a user action, as upstream asks: the model gets no tool that buil
 2. **A per-project index**: run `/codegraph init` in Pi (or `codegraph init` in the project). It creates `.codegraph/` (the SQLite graph plus a `.gitignore` that ignores everything in it) and builds the graph. Upstream's MCP server keeps it fresh with a file watcher; run `/codegraph sync` when the watcher is disabled (for example when the OS watch limit is exhausted, which `codegraph_explore` reports in a banner).
 3. Pi with built-in MCP support (`pi.registerMcpServer`). With `--no-mcp`, `-builtin:mcp`, or another MCP extension that does not connect registered servers, the tool is not available.
 
-Verified with Pi 1.1.0 and CodeGraph 1.6.2 on Linux x64.
+Verified with Pi 1.12.0 and CodeGraph 1.6.2 on Linux x64.
 
 ## Versions and updates
 
